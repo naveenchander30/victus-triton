@@ -1,5 +1,6 @@
 #!/bin/sh
 # victus-triton: louder speakers for HP Victus laptops on Linux.
+# Copyright 2026 naveenchander30. SPDX-License-Identifier: Apache-2.0
 #
 #   ./install.sh            look at this system, set the tuning up and switch it on
 #   ./install.sh -y         the same without asking before it installs a package

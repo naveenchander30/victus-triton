@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# Copyright 2026 naveenchander30. SPDX-License-Identifier: Apache-2.0
 """Runs install.sh in a private PipeWire and measures what it does.
 
     python3 test.py        installs no packages
