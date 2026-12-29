@@ -177,8 +177,9 @@ the tuning, that quiet sound gets louder, that nothing clips and that headphones
 left alone. It needs numpy.
 
 It passes on the laptop itself with Fedora 44, and in containers with Debian 12,
-Debian 13, Ubuntu 24.04 and Arch Linux, where it also installed the limiter by itself.
-On other distributions the package names are not tested yet.
+Debian 13, Ubuntu 24.04, Arch Linux and openSUSE Tumbleweed, where it also installed
+the limiter by itself. Installing the limiter is not tested yet with `dnf`, `xbps`,
+`emerge` and `eopkg`.
 
 ## The name
 
