@@ -129,6 +129,11 @@ install_limiter() {
 # Values per board. Give a board its own line once someone has measured it.
 choose_values() {
 	low=150.0 body=4.0 voice=2.0 loudness=7.0
+	flat=0.707 steep=1.0
+	# Before 1.4, PipeWire took the Q of low- and highpass filters in decibels.
+	case $(pipewire --version | awk 'END { print $NF }') in
+	0.*|1.[0-3].*)	flat=0.0 steep=1.25 ;;
+	esac
 	case $board in
 	8BB1)	note="measured on this model" ;;	# 15-fa1xxx, such as 15-fa1066TX
 	*)	note="values from the 15-fa1066TX, adjust them by ear" ;;
@@ -142,19 +147,19 @@ choose_values() {
 # One side of the equalizer: remove what is too low, shape, split into three bands.
 side_nodes() {
 	cat << EOF
-          { type = builtin name = lowcut1_$1 label = bq_highpass control = { "Freq" = $low "Q" = 0.54 } }
-          { type = builtin name = lowcut2_$1 label = bq_highpass control = { "Freq" = $low "Q" = 1.31 } }
+          { type = builtin name = lowcut1_$1 label = bq_highpass control = { "Freq" = $low "Q" = $flat } }
+          { type = builtin name = lowcut2_$1 label = bq_highpass control = { "Freq" = $low "Q" = $steep } }
           { type = builtin name = body_$1 label = bq_peaking control = { "Freq" = 280.0 "Q" = 0.8 "Gain" = $body } }
           { type = builtin name = voice_$1 label = bq_peaking control = { "Freq" = 3000.0 "Q" = 0.8 "Gain" = $voice } }
-          { type = builtin name = low1_$1 label = bq_lowpass control = { "Freq" = 600.0 "Q" = 0.707 } }
-          { type = builtin name = low2_$1 label = bq_lowpass control = { "Freq" = 600.0 "Q" = 0.707 } }
+          { type = builtin name = low1_$1 label = bq_lowpass control = { "Freq" = 600.0 "Q" = $flat } }
+          { type = builtin name = low2_$1 label = bq_lowpass control = { "Freq" = 600.0 "Q" = $flat } }
           { type = builtin name = low3_$1 label = bq_allpass control = { "Freq" = 3500.0 "Q" = 0.707 } }
-          { type = builtin name = rest1_$1 label = bq_highpass control = { "Freq" = 600.0 "Q" = 0.707 } }
-          { type = builtin name = rest2_$1 label = bq_highpass control = { "Freq" = 600.0 "Q" = 0.707 } }
-          { type = builtin name = mid1_$1 label = bq_lowpass control = { "Freq" = 3500.0 "Q" = 0.707 } }
-          { type = builtin name = mid2_$1 label = bq_lowpass control = { "Freq" = 3500.0 "Q" = 0.707 } }
-          { type = builtin name = high1_$1 label = bq_highpass control = { "Freq" = 3500.0 "Q" = 0.707 } }
-          { type = builtin name = high2_$1 label = bq_highpass control = { "Freq" = 3500.0 "Q" = 0.707 } }
+          { type = builtin name = rest1_$1 label = bq_highpass control = { "Freq" = 600.0 "Q" = $flat } }
+          { type = builtin name = rest2_$1 label = bq_highpass control = { "Freq" = 600.0 "Q" = $flat } }
+          { type = builtin name = mid1_$1 label = bq_lowpass control = { "Freq" = 3500.0 "Q" = $flat } }
+          { type = builtin name = mid2_$1 label = bq_lowpass control = { "Freq" = 3500.0 "Q" = $flat } }
+          { type = builtin name = high1_$1 label = bq_highpass control = { "Freq" = 3500.0 "Q" = $flat } }
+          { type = builtin name = high2_$1 label = bq_highpass control = { "Freq" = 3500.0 "Q" = $flat } }
           { type = builtin name = sum_$1 label = mixer }
 EOF
 }
