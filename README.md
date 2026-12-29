@@ -69,7 +69,7 @@ Without a copy of the script, put the option at the end of the one-line command:
 
 - **Ubuntu 24.04, Debian 12 and relatives:** their WirePlumber (0.4) can't hide the
   plain speakers, so both are in the list. Keep the plain ones at full volume and use
-  Triton Speakers.
+  Triton Speakers. Headphones take over by themselves when you plug them in.
 - **GNOME:** its settings still show the plain "Speaker" next to Triton Speakers.
 - **NixOS, Silverblue, Bazzite:** the limiter can't be installed on the fly there. The
   script tells you what to add.
@@ -180,10 +180,10 @@ It is silent and leaves your setup alone: it runs `install.sh` in a private Pipe
 with dummy outputs. It checks the loudness, clipping, the list of outputs, that
 headphones and microphone stay as they are, and off, on and remove. It needs numpy.
 
-This version passes on Fedora 44, on the laptop itself. The first version also passed in
-containers with Debian 12, Debian 13, Ubuntu 24.04, Arch Linux and openSUSE Tumbleweed,
-and those runs still have to be repeated. Installing the limiter with `dnf`, `xbps`,
-`emerge` and `eopkg` is not tested yet.
+This version passes on Fedora 44, on the laptop itself, and in a container with Debian 12.
+The first version also passed in containers with Debian 13, Ubuntu 24.04, Arch Linux and
+openSUSE Tumbleweed, and those runs still have to be repeated. Installing the limiter
+with `dnf`, `xbps`, `emerge` and `eopkg` is not tested yet.
 
 ## License
 
