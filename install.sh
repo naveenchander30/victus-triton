@@ -20,6 +20,7 @@ lib=fast_lookahead_limiter_1913.so
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 hiding=$config/wireplumber/wireplumber.conf.d/victus-triton.conf	# WirePlumber 0.5 and newer
 service=$config/pipewire/victus-triton.conf	# everything else
+keeper=$config/pipewire/victus-triton.sh
 state=${XDG_STATE_HOME:-$HOME/.local/state}/wireplumber/default-nodes
 unit=$config/systemd/user/victus-triton.service
 autostart=$config/autostart/victus-triton.desktop
@@ -228,9 +229,8 @@ $1
       playback.props = {
         node.name = "victus-triton.output"
         node.passive = true
-        # Wait for the speakers when they are gone. Never play on another output.
-        node.dont-fallback = true
-        node.linger = true
+        # Never play on another output, not even when the speakers are gone.
+$2
         target.object = "$speaker"
       }
 EOF
@@ -249,6 +249,9 @@ header() {
 EOF
 }
 
+wait_for_speakers='        node.dont-fallback = true
+        node.linger = true'
+
 # WirePlumber 0.5 and newer can put the tuning in the place of the speakers: it
 # exists while they do, and applications no longer see the plain ones.
 write_hiding() {
@@ -264,7 +267,7 @@ wireplumber.profiles = {
 node.software-dsp.rules = [
   { matches = [ { node.name = "$speaker" } ]
     actions = { create-filter = { hide-parent = true filter-graph = {
-$(filter "        priority.session = $((priority + 1))")
+$(filter "        priority.session = $((priority + 1))" "$wait_for_speakers")
     } } } }
 ]
 EOF
@@ -272,6 +275,8 @@ EOF
 
 # With an older one it runs as a service of its own, next to the plain speakers.
 write_service() {
+	never_move=$wait_for_speakers
+	[ -z "$old_wireplumber" ] || never_move='        node.dont-reconnect = true'	# all it knows
 	header
 	cat << EOF
 # After an edit: systemctl --user restart victus-triton
@@ -292,10 +297,36 @@ context.modules = [
 $(filter "        # Newer versions of WirePlumber put it in front of the speakers by themselves.
         filter.smart = true
         filter.smart.name = \"victus-triton\"
-        filter.smart.target = { node.name = \"$speaker\" }")
+        filter.smart.target = { node.name = \"$speaker\" }" "$never_move")
     }
   }
 ]
+EOF
+}
+
+# Headphones must never get what is made for the speakers, so the service only runs
+# the tuning while the speakers are there. Then headphones take over by themselves.
+write_keeper() {
+	cat > "$keeper" << EOF
+#!/bin/sh
+# victus-triton: runs the tuning while the speakers are there. Written by install.sh.
+tuning=
+stop() { [ -z "\$tuning" ] || { kill "\$tuning"; wait "\$tuning"; } 2> /dev/null; tuning=; }
+trap stop EXIT
+trap 'exit 0' TERM INT HUP
+while nodes=\$(pw-cli ls Node 2> /dev/null) && [ -n "\$nodes" ]; do
+	case \$nodes in
+	*'"$speaker"'*)
+		case \$nodes in *'"victus-triton"'*) ;; *)
+			stop
+			pipewire -c "$service" &
+			tuning=\$!
+		esac ;;
+	*)	stop ;;
+	esac
+	sleep 2 &
+	wait \$!
+done
 EOF
 }
 
@@ -308,7 +339,7 @@ After=pipewire.service wireplumber.service
 BindsTo=pipewire.service
 
 [Service]
-ExecStart=$(command -v pipewire) -c "$service"
+ExecStart=/bin/sh "$keeper"
 Restart=on-failure
 Slice=session.slice
 
@@ -325,7 +356,7 @@ write_autostart() {	# for systems without systemd
 Type=Application
 Name=victus-triton
 Comment=Louder speakers for HP Victus laptops
-Exec=pipewire -c "$service"
+Exec=sh "$keeper"
 NoDisplay=true
 EOF
 }
@@ -334,19 +365,23 @@ stop_service() {
 	if has_systemd; then
 		systemctl --user disable --now --quiet victus-triton 2> /dev/null || true
 	fi
+	pkill -f "sh $keeper" 2> /dev/null || true
 	pkill -f "pipewire -c $service" 2> /dev/null || true
 	rm -f "$autostart"
 }
 
 start_service() {
+	speaker=$(sed -n 's/^# Speakers: //p' "$service")
+	write_keeper
 	if has_systemd; then
 		write_unit
 		systemctl --user enable --quiet victus-triton
 		systemctl --user restart victus-triton
 	else
 		write_autostart
+		pkill -f "sh $keeper" 2> /dev/null || true
 		pkill -f "pipewire -c $service" 2> /dev/null || true
-		nohup pipewire -c "$service" > /dev/null 2>&1 &
+		nohup sh "$keeper" > /dev/null 2>&1 &
 	fi
 	wait_for victus-triton || die "It did not start. To see why: pipewire -c $service"
 	# Older WirePlumber does not insert it by itself, so make it the output.
@@ -475,7 +510,7 @@ main() {
 		switch_off
 		say "It is off, and stays off after a restart."
 		[ $action = remove ] || return 0
-		rm -f "$hiding" "$hiding.off" "$hiding.old" "$service" "$service.old" "$unit"
+		rm -f "$hiding" "$hiding.off" "$hiding.old" "$service" "$service.old" "$keeper" "$unit"
 		if has_systemd; then systemctl --user daemon-reload; fi
 		say "Removed. The limiter package is still installed."
 		return ;;
@@ -517,7 +552,7 @@ main() {
 
 	if [ "$conf" = "$hiding" ]; then
 		stop_service	# from an earlier version of this script
-		rm -f "$service" "$service.old" "$unit" "$hiding.off"
+		rm -f "$service" "$service.old" "$keeper" "$unit" "$hiding.off"
 		start_hiding
 		say "It is on, and stays on after a restart. The output is called \"$title\"" \
 			"and takes the place of the plain speakers in the list."
