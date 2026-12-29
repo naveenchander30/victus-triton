@@ -1,6 +1,9 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" height="80" alt="victus-triton">
+</picture>
 
-# victus-triton: fix quiet HP Victus speakers on Linux
+# Fix quiet HP Victus speakers on Linux
 
 Are your HP Victus speakers much quieter on Linux than on Windows? This makes them
 louder, with an equalizer and limiters that run inside PipeWire. One command, no
@@ -180,4 +183,5 @@ and those runs still have to be repeated. Installing the limiter with `dnf`, `xb
 
 [Apache License 2.0](LICENSE), copyright 2026 naveenchander30.
 
-Triton is the Greek sea god whose conch shell was so loud that it scared the giants away.
+Triton is the Greek sea god whose conch shell was so loud that it scared the giants
+away. The logo is that shell, drawn as sound bars that go from quiet to loud.
