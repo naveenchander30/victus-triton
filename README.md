@@ -180,9 +180,9 @@ It is silent and leaves your setup alone: it runs `install.sh` in a private Pipe
 with dummy outputs. It checks the loudness, clipping, the list of outputs, that
 headphones and microphone stay as they are, and off, on and remove. It needs numpy.
 
-This version passes on Fedora 44, on the laptop itself, and in a container with Debian 12.
-The first version also passed in containers with Debian 13, Ubuntu 24.04, Arch Linux and
-openSUSE Tumbleweed, and those runs still have to be repeated. Installing the limiter
+This version passes on Fedora 44, on the laptop itself, and in containers with Debian 12
+and Debian 13. The first version also passed in containers with Ubuntu 24.04, Arch Linux
+and openSUSE Tumbleweed, and those runs still have to be repeated. Installing the limiter
 with `dnf`, `xbps`, `emerge` and `eopkg` is not tested yet.
 
 ## License
