@@ -1,8 +1,9 @@
 #!/bin/sh
 # victus-triton: louder speakers for HP Victus laptops on Linux.
 #
-#   ./install.sh            look at this system and set the tuning up
+#   ./install.sh            look at this system, set the tuning up and switch it on
 #   ./install.sh -y         the same without questions
+#   ./install.sh --remove   take everything out again
 #
 # Works on any distribution that uses PipeWire, for the current user. The only
 # thing that needs root is installing the limiter from your distribution, and
@@ -14,6 +15,8 @@ set -eu
 lib=fast_lookahead_limiter_1913.so
 config=${XDG_CONFIG_HOME:-$HOME/.config}
 conf=$config/pipewire/victus-triton.conf
+unit=$config/systemd/user/victus-triton.service
+autostart=$config/autostart/victus-triton.desktop
 
 say() { printf '%s\n' "$*"; }
 die() { printf '%s\n' "$@" >&2; exit 1; }
@@ -24,6 +27,8 @@ ask() {	# without a terminal the answer is no
 	{ read -r answer < /dev/tty; } 2> /dev/null || { echo; return 1; }
 	case $answer in [Nn]*) return 1 ;; esac
 }
+
+has_systemd() { systemctl --user show-environment > /dev/null 2>&1; }
 
 # One line per sound card output: priority, name, description.
 outputs() {
@@ -114,6 +119,7 @@ write_conf() {
 # Windows driver also protects the speakers from heat. This does not, so turn the
 # volume down if you hear buzzing.
 #
+# After an edit: systemctl --user restart victus-triton
 context.properties = {
   log.level = 0
 }
@@ -196,15 +202,82 @@ context.modules = [
 EOF
 }
 
+write_unit() {
+	mkdir -p "$(dirname "$unit")"
+	cat > "$unit" << EOF
+[Unit]
+Description=Louder speakers for HP Victus laptops
+After=pipewire.service wireplumber.service
+BindsTo=pipewire.service
+
+[Service]
+ExecStart=$(command -v pipewire) -c "$conf"
+Restart=on-failure
+Slice=session.slice
+
+[Install]
+WantedBy=pipewire.service
+EOF
+	systemctl --user daemon-reload
+}
+
+write_autostart() {	# for systems without systemd
+	mkdir -p "$(dirname "$autostart")"
+	cat > "$autostart" << EOF
+[Desktop Entry]
+Type=Application
+Name=victus-triton
+Comment=Louder speakers for HP Victus laptops
+Exec=pipewire -c "$conf"
+NoDisplay=true
+EOF
+}
+
+switch_on() {
+	if has_systemd; then
+		systemctl --user enable --quiet victus-triton
+		systemctl --user restart victus-triton
+	else
+		write_autostart
+		pkill -f "pipewire -c $conf" 2> /dev/null || true
+		nohup pipewire -c "$conf" > /dev/null 2>&1 &
+	fi
+	for _ in 1 2 3 4 5 6 7 8 9 10; do
+		id=$(pw-cli ls Node | awk '/^[ \t]*id [0-9]+/ { id = $2 + 0 }
+			/node\.name = "victus-triton"/ { print id }')
+		[ -z "$id" ] || break
+		sleep 0.5
+	done
+	[ -n "$id" ] || die "It did not start. To see why: pipewire -c $conf"
+	# Older WirePlumber does not insert it by itself, so make it the output.
+	[ -z "$old_wireplumber" ] || wpctl set-default "$id"
+}
+
+remove() {
+	if has_systemd; then
+		systemctl --user disable --now --quiet victus-triton 2> /dev/null || true
+	fi
+	pkill -f "pipewire -c $conf" 2> /dev/null || true
+	rm -f "$conf" "$conf.old" "$unit" "$autostart"
+	has_systemd && systemctl --user daemon-reload
+	say "Removed. The limiter package is still installed."
+}
+
 main() {
-	yes=
+	yes= action=install
 	for arg; do
 		case $arg in
 		-y|--yes)	yes=yes ;;
-		*)		die "usage: install.sh [-y]" ;;
+		--remove)	action=remove ;;
+		*)		die "usage: install.sh [-y] [--remove]" ;;
 		esac
 	done
 	[ -z "${SUDO_USER:-}" ] || die "Run this without sudo. It is for your own user."
+	if [ $action = remove ]; then
+		remove
+		return
+	fi
+
 	# shellcheck disable=SC1091,SC2153
 	distro=$( (. /etc/os-release && say "$PRETTY_NAME") 2> /dev/null || uname -s)
 	# shellcheck disable=SC1091
@@ -214,6 +287,7 @@ main() {
 	command -v pipewire > /dev/null && command -v pw-cli > /dev/null ||
 		die "This needs PipeWire with its command line tools, and $distro does not have them installed."
 	pw-cli info 0 > /dev/null 2>&1 || die "PipeWire is installed but not running for this user."
+	old_wireplumber=$(wireplumber --version 2> /dev/null | grep -o ' 0\.[1-4]\.[0-9]*' | head -n 1 || true)
 
 	find_speaker
 	choose_values
@@ -231,9 +305,23 @@ main() {
 		say "Your previous version is now $conf.old"
 	fi
 	mv "$conf.new" "$conf"
+	if has_systemd; then write_unit; fi
 
 	say "Installed: $conf"
-	say "  on:   pipewire -c $conf"
+	if ask "Switch it on now? Sound gets louder at once."; then
+		switch_on
+		say "It is on, and stays on after a restart."
+	else
+		say "It is off for now."
+	fi
+	if has_systemd; then
+		say "  on:   systemctl --user enable --now victus-triton"
+		say "  off:  systemctl --user disable --now victus-triton"
+	else
+		say "  on:   pipewire -c $conf"
+		say "  off:  pkill -f victus-triton.conf"
+	fi
+	[ -z "$old_wireplumber" ] || say "On this system it is an output of its own, called \"Victus speaker tuning\"."
 }
 
 main "$@"	# at the end, so that a half downloaded script does nothing
