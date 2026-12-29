@@ -2,9 +2,11 @@
 # victus-triton: louder speakers for HP Victus laptops on Linux.
 #
 #   ./install.sh            look at this system and set the tuning up
+#   ./install.sh -y         the same without questions
 #
-# Works on any distribution that uses PipeWire, for the current user, without root.
-# If it guesses wrong, tell it:
+# Works on any distribution that uses PipeWire, for the current user. The only
+# thing that needs root is installing the limiter from your distribution, and
+# it asks before it does that. If it guesses wrong, tell it:
 #
 #   SPEAKER=<node name> LIMITER=<path to the .so> ./install.sh
 set -eu
@@ -15,6 +17,13 @@ conf=$config/pipewire/victus-triton.conf
 
 say() { printf '%s\n' "$*"; }
 die() { printf '%s\n' "$@" >&2; exit 1; }
+
+ask() {	# without a terminal the answer is no
+	[ -z "$yes" ] || return 0
+	printf '%s [Y/n] ' "$1"
+	{ read -r answer < /dev/tty; } 2> /dev/null || { echo; return 1; }
+	case $answer in [Nn]*) return 1 ;; esac
+}
 
 # One line per sound card output: priority, name, description.
 outputs() {
@@ -54,6 +63,33 @@ find_limiter() {
 		fi
 	done
 	return 1
+}
+
+install_limiter() {
+	if [ -e /run/ostree-booted ]; then
+		die "This system is read-only. Run this, restart, and start the script again:" \
+			"  sudo rpm-ostree install ladspa-swh-plugins"
+	fi
+	case " $distro_like " in
+	*fedora*|*rhel*)	cmd="dnf install -y ladspa-swh-plugins" ;;
+	*suse*)			cmd="zypper -n install ladspa-swh-plugins" ;;
+	*debian*|*ubuntu*)	cmd="apt-get install -y swh-plugins" ;;
+	# Named so that pacman does not pick another LADSPA host, such as Ardour.
+	*arch*)			cmd="pacman -S --needed --noconfirm pipewire-audio swh-plugins" ;;
+	*void*)			cmd="xbps-install -y swh-plugins" ;;
+	*gentoo*)		cmd="emerge media-plugins/swh-plugins" ;;
+	*solus*)		cmd="eopkg install -y swh-plugins" ;;
+	*nixos*)		die "Add ladspaPlugins to your packages, then run this again." ;;
+	*)			die "Install Steve Harris' LADSPA plugins (swh-plugins), then run this again." ;;
+	esac
+	if [ "$(id -u)" != 0 ]; then
+		if command -v sudo > /dev/null; then cmd="sudo $cmd"; else cmd="doas $cmd"; fi
+	fi
+	say "The limiter is missing. This installs it: $cmd"
+	ask "Run it now?" || die "Run it yourself, then start this script again."
+	$cmd < /dev/null || die "That did not work, see above."
+	find_limiter || die "The package is installed, but $lib is not where I looked." \
+		"Find it and run: LIMITER=<path> ./install.sh"
 }
 
 # Values per board. Give a board its own line once someone has measured it.
@@ -161,9 +197,18 @@ EOF
 }
 
 main() {
+	yes=
+	for arg; do
+		case $arg in
+		-y|--yes)	yes=yes ;;
+		*)		die "usage: install.sh [-y]" ;;
+		esac
+	done
 	[ -z "${SUDO_USER:-}" ] || die "Run this without sudo. It is for your own user."
 	# shellcheck disable=SC1091,SC2153
 	distro=$( (. /etc/os-release && say "$PRETTY_NAME") 2> /dev/null || uname -s)
+	# shellcheck disable=SC1091
+	distro_like=$( (. /etc/os-release && say "$ID ${ID_LIKE:-}") 2> /dev/null || true)
 	laptop=$(cat /sys/class/dmi/id/product_name 2> /dev/null || say "unknown laptop")
 	board=$(cat /sys/class/dmi/id/board_name 2> /dev/null || say "unknown")
 	command -v pipewire > /dev/null && command -v pw-cli > /dev/null ||
@@ -177,7 +222,7 @@ main() {
 	say "Speakers:  $speaker"
 	say "Tuning:    $note"
 	[ -z "$shared" ] || say "Note:      headphones in the laptop's own jack may be changed too."
-	find_limiter || die "The limiter $lib is missing. It comes with swh-plugins."
+	find_limiter || install_limiter
 
 	mkdir -p "$(dirname "$conf")"
 	write_conf > "$conf.new"
