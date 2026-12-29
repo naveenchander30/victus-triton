@@ -194,6 +194,9 @@ context.modules = [
       playback.props = {
         node.name = "victus-triton.output"
         node.passive = true
+        # Wait for the speakers when they are gone. Never play on another output.
+        node.dont-fallback = true
+        node.linger = true
         target.object = "$speaker"
       }
     }

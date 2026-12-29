@@ -180,6 +180,18 @@ def check(rig):
     assert abs(20 * np.log10(y.std() / x.std())) < 0.1, "headphones are changed"
     print("ok   headphones are left alone")
 
+    # The sound card can go away for a moment, for example after sleep.
+    speaker = re.search(rf'id (\d+),(?:(?!\tid ).)*?"{re.escape(SPEAKER)}"',
+                        rig.run("pw-cli", "ls", "Node"), re.S).group(1)
+    rig.run("pw-cli", "destroy", speaker)
+    time.sleep(1.5)
+    fed = re.findall(r"^\s*\|-> (?!victus-triton)(\S+):playback", rig.run("pw-link", "-l"), re.M)
+    assert not fed, f"without the speakers it plays on {fed[0]}"
+    rig.run("pw-cli", "create-node", "adapter", DUMMY[DUMMY.index("args = ") + 7:-2] % SPEAKER)
+    rig.wait(lambda: re.search(rf"\|-> {re.escape(SPEAKER)}:playback_FL", rig.run("pw-link", "-l")),
+             "the tuning to come back")
+    print("ok   it waits for the speakers when they are gone")
+
 
 def main():
     rig = Rig()
