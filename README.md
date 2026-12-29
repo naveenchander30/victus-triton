@@ -12,9 +12,9 @@ one command sets it up on any distribution that uses PipeWire.
 | Made and measured on | **HP Victus 15-fa1066TX** (15-fa1xxx series) |
 | Board | 8BB1 (`103c:8bb1`) |
 | Sound chip | Realtek ALC245, driven by Intel SOF (`sof-hda-dsp`) |
-| Speech gets | about 9 dB louder |
-| Music at streaming level gets | about 6 dB louder |
-| Already loud songs get | 2 to 3 dB louder |
+| Speech gets | about 12 dB louder |
+| Music at streaming level gets | about 11 dB louder |
+| Already loud songs get | about 5 dB louder |
 
 To see which one you have:
 
@@ -49,21 +49,33 @@ The script looks at your system and sets up what fits it:
 | Distribution | installs the limiter with `dnf`, `apt`, `pacman`, `zypper`, `xbps`, `emerge` or `eopkg`. It shows the command and asks first |
 | Laptop and board | picks the values for it, and says if they were measured on your model |
 | Speakers | finds the built-in ones, not HDMI or USB |
-| WirePlumber version | puts the tuning in front of the speakers, or makes it an output of its own on older versions |
-| systemd or not | adds a user service, or a login entry |
+| WirePlumber version | puts the tuning in the place of the plain speakers, or next to them on older versions |
+
+It is on right away and stays on after a restart. In your list of outputs,
+**Triton Speakers** takes the place of the plain speakers, so you can't pick
+the quiet ones by accident. The microphone, headphones, HDMI and Bluetooth are not
+touched. For another name, run `NAME="My speakers" ./install.sh`.
 
 Run it as your normal user, without sudo. Start at medium volume, and turn it down
-if you hear buzzing.
+if you hear buzzing. To switch it off, on again, or to remove it:
 
 ```sh
-systemctl --user disable --now victus-triton    # off
-systemctl --user enable --now victus-triton     # on
-curl -fsSL https://raw.githubusercontent.com/naveenchander30/victus-triton/main/install.sh | sh -s -- --remove
+./install.sh --off
+./install.sh --on
+./install.sh --remove
 ```
 
-- **Ubuntu 24.04, Debian 12 and their relatives** have an older WirePlumber (0.4).
-  There the tuning shows up as an output called "Victus speaker tuning". Choose it
-  for the speakers, and your headphones as usual.
+Without a copy of the script, for example to switch it off:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/naveenchander30/victus-triton/main/install.sh | sh -s -- --off
+```
+
+- **Ubuntu 24.04, Debian 12 and their relatives** have an older WirePlumber (0.4) that
+  can't hide the plain speakers. Both are in the list there. Keep the plain ones at
+  full volume and use "Triton Speakers".
+- **GNOME** builds its list from the sound card as well, so its settings still show the
+  plain "Speaker" next to "Triton Speakers".
 - **NixOS and read-only systems** such as Silverblue and Bazzite can't install the
   limiter on the fly. The script tells you what to add.
 - **Alpine** does not package the limiter. If you build swh-plugins yourself, run
@@ -74,13 +86,14 @@ curl -fsSL https://raw.githubusercontent.com/naveenchander30/victus-triton/main/
 
 ## Adjust it
 
-Edit `~/.config/pipewire/victus-triton.conf`, then run
-`systemctl --user restart victus-triton`.
+Edit `~/.config/wireplumber/wireplumber.conf.d/victus-triton.conf`, then run
+`systemctl --user restart wireplumber`. With WirePlumber 0.4 the file is
+`~/.config/pipewire/victus-triton.conf` and the service `victus-triton`.
 
 | If it sounds | Change |
 |---|---|
-| Still too quiet | `Input gain (dB)` up to 12 |
-| Squashed or tiring | `Input gain (dB)` down to 6 |
+| Still too quiet | `Input gain (dB)` of `loudness` up to 10 |
+| Squashed or tiring | `Input gain (dB)` of `loudness` down to 3 |
 | Thin | the gain of `body_l` and `body_r` up to 6 |
 | Sharp | the gain of `voice_l` and `voice_r` down to 0 |
 
@@ -125,43 +138,55 @@ show two speakers and two speaker plugs. Linux is not leaving one out.
 ## How it works
 
 ```
-apps -> remove deep bass -> equalizer -> +10 dB -> limiter at -1 dB -> speakers
+                                    +-> low    louder, limit -+
+apps -> volume -> remove -> shape --+-> middle louder, limit -+-> louder, limit -> speakers
+                  deep bass         +-> high   louder, limit -+
 ```
 
-1. **Remove what the speakers cannot play.** Bass below 110 Hz is inaudible on
+1. **Remove what the speakers cannot play.** Bass below 150 Hz is hardly audible on
    them but uses up most of the room for loudness.
-2. **Shape the rest.** A little more body at 210 Hz, clearer voices at 2.8 kHz, more
-   air above 8 kHz, slightly less at 1 kHz.
-3. **Turn it up by 10 dB**, and let a limiter that looks ahead catch the peaks, so
-   it never clips.
+2. **Shape the rest.** A little more body at 280 Hz and clearer voices at 3 kHz.
+3. **Split it into three bands**, below 600 Hz, up to 3.5 kHz and above. Each gets
+   louder and has a limiter of its own, so a drum does not push the voices down.
+4. **Put them together again and turn that up**, with a last limiter that looks ahead
+   and catches every peak at -0.5 dB, so it never clips.
 
-Quiet sound gets the full 10 dB. Loud songs are already close to the most the chip
-can put out, so they gain less.
+Quiet sound gets more than 20 dB, loud songs much less, because they are already
+close to the most the chip can put out.
+
+The volume control sits in front of all this, and the speakers themselves stay at
+full volume. That way a lower volume is not only quieter but also less squashed. When
+you switch the tuning off, the plain speakers get the volume you had set.
 
 ## How it was made
 
 1. **Look for a fault first.** I checked the mixer, the chip's registers, the kernel
    source, the log and HP's Windows driver for anything that limits the volume or
    leaves a speaker off. There was none, which left processing.
-2. **Try candidates on the same recordings.** I ran speech, a song at streaming level
-   (-14 LUFS) and a loud song (-9.5 LUFS) through each one, and measured the loudness
-   (EBU R128) after a filter that imitates small speakers with nothing below 250 Hz.
+2. **Try candidates on the same recordings.** I ran speech and music at different
+   levels through each one, and measured the loudness (EBU R128) after a filter that imitates small speakers with nothing below 250 Hz.
 3. **Watch the power as well.** Louder must not mean overheated, so I compared the
-   strongest second of each recording with what plain Linux already sends.
-4. **Keep the simplest one that works.** Adding a compressor made music gain less than
-   the limiter alone, so there is none.
+   strongest moment of each recording with what plain Linux already sends.
+4. **Improve what holds it back.** The first version had one limiter for everything.
+   More gain only added 0.3 dB to songs then, because the bass peaks held back
+   the rest. Cutting the bass higher and limiting in three bands made songs 3 dB
+   louder without more power.
 
-| Recording | Heard | Strongest second, before and after |
+| Recording | Heard | Strongest half second, before and after |
 |---|---|---|
-| Speech | +9.5 dB | -19.8 to -10.9 dB |
-| Song at streaming level | +5.9 dB | -14.9 to -10.1 dB |
-| Loud song | +2.6 dB | -10.3 to -9.4 dB |
+| Speech (computer voice) | +11.8 dB | -21.9 to -11.1 dB |
+| Song at streaming level (-14 LUFS) | +11.0 dB | -16.4 to -9.7 dB |
+| The same song as released (-7.7 LUFS) | +4.9 dB | -10.1 to -9.6 dB |
 
-So the speakers get at most about 1 dB more than a loud song already sends them at
-full volume without the tuning.
+These are measured at the output of the running tuning at full volume. Steady tones
+come out with 0.2 % distortion.
+
+So the speakers get at most about 0.5 dB more than a loud song already sends them at
+full volume without the tuning. They do get it more often, because everything is loud now.
 
 **What is not covered:** the numbers come from the signal, not from a microphone, and
-nobody has judged the result by ear yet. HP's driver also watches the temperature of
+only the first,
+softer version has been judged by ear so far. HP's driver also watches the temperature of
 the speakers and this does not. Reports and better values are welcome, please
 include your model and board number.
 
@@ -172,16 +197,23 @@ python3 test.py
 ```
 
 Silent, and it does not touch your setup. It runs `install.sh` in a private PipeWire
-with dummy outputs, and checks that it finds the speakers, that sound goes through
-the tuning, that quiet sound gets louder, that nothing clips and that headphones are
-left alone. It needs numpy.
+with dummy outputs, and checks that it finds the speakers and hides the plain ones,
+that sound goes through the tuning and gets louder, that nothing clips, that
+headphones are left alone, that it never plays on another output when the speakers
+are gone, and that off, on and remove work. It needs numpy.
 
-It passes on the laptop itself with Fedora 44, and in containers with Debian 12,
-Debian 13, Ubuntu 24.04, Arch Linux and openSUSE Tumbleweed, where it also installed
-the limiter by itself. Installing the limiter is not tested yet with `dnf`, `xbps`,
-`emerge` and `eopkg`.
+This version passes on the laptop itself with Fedora 44 (WirePlumber 0.5). The first
+version also passed in containers with Debian 12, Debian 13, Ubuntu 24.04, Arch Linux
+and openSUSE Tumbleweed, where it installed the limiter by itself. Those runs still
+have to be repeated. Installing the limiter with `dnf`, `xbps`, `emerge` and `eopkg` is
+not tested yet.
 
 ## The name
 
 Triton is the Greek sea god whose conch shell was so loud that it scared the giants
 away.
+
+## License
+
+Copyright 2026 naveenchander30. [Apache License 2.0](LICENSE): use it, change it and
+ship it, also in distributions, as long as you keep the notices.
