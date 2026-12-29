@@ -32,7 +32,13 @@ expect to [adjust it](#adjust-it) by ear.
 
 ## Install
 
-Run the command above as your normal user, without sudo. To read the script first:
+Run this as your normal user, without sudo:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/naveenchander30/victus-triton/main/install.sh | sh
+```
+
+Or read the script first and then run it:
 
 ```sh
 git clone https://github.com/naveenchander30/victus-triton
