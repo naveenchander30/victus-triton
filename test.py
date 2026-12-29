@@ -41,6 +41,11 @@ NO_HARDWARE = {
 }
 
 
+# The gain for sound that is too quiet for the limiters, the same on every version.
+EXPECTED = {150: 20.6, 300: 26.8, 600: 25.2, 1000: 25.5, 2000: 26.4, 3500: 26.8, 6000: 25.6,
+            12000: 25.0}
+
+
 class Rig:
     def __init__(self):
         self.dir = tempfile.mkdtemp(prefix="triton-")
@@ -85,7 +90,7 @@ class Rig:
 
     def run(self, *cmd):
         return subprocess.run(cmd, env=self.env | self.insider, capture_output=True, text=True,
-                              timeout=20).stdout
+                              timeout=60).stdout
 
     def outputs(self):
         """The outputs an ordinary program sees, and the default one. Also checks the microphone."""
@@ -95,12 +100,12 @@ class Rig:
         def default(kind):
             found = re.search(r'"name":\s*"([^"]+)"', ask("pw-metadata", "0", "default.audio." + kind))
             return found and found.group(1)
-        self.wait(lambda: default("sink") and default("source"), "default outputs and inputs")
-        assert default("source") == MIC, f"the default microphone is {default('source')}"
+        # WirePlumber needs a moment after it starts, until it has seen everything.
+        self.wait(lambda: default("sink") and default("source") == MIC, "the microphone as default")
         return names, default("sink")
 
     @staticmethod
-    def wait(condition, what, timeout=10):
+    def wait(condition, what, timeout=40):
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if condition():
@@ -129,7 +134,7 @@ class Rig:
         play = self.spawn("pw-play", *(["--target", target] if target else []), path)
         time.sleep(1.5)
         links = self.run("pw-link", "-l")
-        play.wait(20)
+        play.wait(60)
         time.sleep(0.3)
         rec.send_signal(signal.SIGINT)
         rec.wait(10)
@@ -181,6 +186,22 @@ def check(rig):
     if rig.automatic:
         assert SPEAKER not in names and "headphones" in names, names
         print("ok   the tuning takes the place of the plain speakers in the list of outputs")
+    # The sound card can go away for a moment, for example after sleep. This comes
+    # before any sound: WirePlumber 0.4.13 crashes when a used output is removed, with or
+    # without the tuning.
+    speaker = re.search(rf'id (\d+),(?:(?!\tid ).)*?"{re.escape(SPEAKER)}"',
+                        rig.run("pw-cli", "ls", "Node"), re.S).group(1)
+    rig.run("pw-cli", "destroy", speaker)
+    end = time.monotonic() + 5
+    while time.monotonic() < end:
+        fed = re.findall(r"^\s*\|-> (?!victus-triton)(\S+):playback", rig.run("pw-link", "-l"), re.M)
+        assert not fed, f"without the speakers it plays on {fed[0]}"
+    rig.wait(lambda: "victus-triton" not in rig.outputs()[0], "the tuning to leave the list of outputs")
+    rig.run("pw-cli", "create-node", "adapter", DUMMY[DUMMY.index("args = ") + 7:-2] % SPEAKER)
+    rig.wait(lambda: re.search(rf"\|-> {re.escape(SPEAKER)}:playback_FL", rig.run("pw-link", "-l")),
+             "the tuning to come back")
+    print("ok   it makes room for other outputs while the speakers are gone, and comes back")
+
     target = "victus-triton"
     noise = np.random.default_rng(1).uniform(-1, 1, (RATE * 3, 2))
 
@@ -191,14 +212,14 @@ def check(rig):
     print("ok   sound for the speakers goes through the tuning" +
           ("" if rig.automatic else " (next to the plain ones: WirePlumber 0.4)"))
 
-    gain = 10 * np.log10(spectrum(y) / spectrum(x))
+    y, _ = rig.through(target, SPEAKER, x / 10)  # too quiet for the limiters
+    gain = 10 * np.log10(spectrum(y) / spectrum(x / 10))
     freq = np.fft.rfftfreq(8192, 1 / RATE)
-    at = {f: float(np.mean(gain[(freq > f * 0.93) & (freq < f * 1.07)]))
-          for f in (40, 150, 400, 1000, 3000, 10000)}
+    at = {f: float(np.mean(gain[(freq > f * 0.93) & (freq < f * 1.07)])) for f in EXPECTED}
     print("     gain: " + ", ".join(f"{f} Hz {g:+.1f} dB" for f, g in at.items()))
-    assert at[40] < 0, "bass the speakers cannot play is not removed"
-    assert all(15 < g < 27 for f, g in at.items() if f > 200), "quiet sound is not lifted evenly"
-    print("ok   quiet sound gets about 20 dB louder")
+    assert all(abs(at[f] - g) < 1 for f, g in EXPECTED.items()), f"expected {EXPECTED}"
+    assert np.mean(gain[(freq > 20) & (freq < 60)]) < 0, "bass the speakers cannot play is not removed"
+    print("ok   quiet sound gets about 25 dB louder, with the tone it should have")
 
     y, _ = rig.through(target, SPEAKER, noise)
     peak, power = np.abs(y).max(), np.sqrt((y ** 2).mean() / (noise ** 2).mean())
@@ -209,18 +230,6 @@ def check(rig):
     y, _ = rig.through("headphones", "headphones", x)
     assert abs(20 * np.log10(y.std() / x.std())) < 0.1, "headphones are changed"
     print("ok   headphones are left alone")
-
-    # The sound card can go away for a moment, for example after sleep.
-    speaker = re.search(rf'id (\d+),(?:(?!\tid ).)*?"{re.escape(SPEAKER)}"',
-                        rig.run("pw-cli", "ls", "Node"), re.S).group(1)
-    rig.run("pw-cli", "destroy", speaker)
-    time.sleep(1.5)
-    fed = re.findall(r"^\s*\|-> (?!victus-triton)(\S+):playback", rig.run("pw-link", "-l"), re.M)
-    assert not fed, f"without the speakers it plays on {fed[0]}"
-    rig.run("pw-cli", "create-node", "adapter", DUMMY[DUMMY.index("args = ") + 7:-2] % SPEAKER)
-    rig.wait(lambda: re.search(rf"\|-> {re.escape(SPEAKER)}:playback_FL", rig.run("pw-link", "-l")),
-             "the tuning to come back")
-    print("ok   it waits for the speakers when they are gone")
 
     rig.install("--off")
     names, default = rig.outputs()
