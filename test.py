@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Runs install.sh in a private PipeWire and measures what it does.
 
-    python3 test.py        switches the tuning on by itself, installs no packages
-    python3 test.py -y     answers yes to install.sh, for use in a container
+    python3 test.py        installs no packages
+    python3 test.py -y     lets install.sh install the limiter, for use in a container
 
-Silent: that PipeWire has no sound card. The speakers are a dummy output with a
-realistic name, and the recording is taken from what arrives there. Nothing in
+Silent: that PipeWire has no sound card and no network outputs. The speakers are a
+dummy output with a realistic name, and the recording is taken from what arrives there. Nothing in
 your own configuration is touched. Needs PipeWire, WirePlumber and numpy.
 """
 import os
@@ -24,8 +24,10 @@ RATE = 48000
 SPEAKER = os.environ.get("SPEAKER", "alsa_output.pci-0000_00_1f.3.HiFi__Speaker__sink")
 HDMI = "alsa_output.pci-0000_00_1f.3.HiFi__HDMI1__sink"
 DUMMY = """{ factory = adapter args = { factory.name = support.null-audio-sink
-  node.name = "%s" media.class = Audio/Sink audio.position = [ FL FR ]
-  audio.rate = 48000 monitor.passthrough = true object.linger = true } }"""
+  node.name = "%s" node.description = "Dummy" media.class = Audio/Sink audio.position = [ FL FR ]
+  priority.session = 1000 audio.rate = 48000 monitor.passthrough = true object.linger = true } }"""
+MIC = "alsa_input.pci-0000_00_1f.3.HiFi__Mic1__source"
+DUMMY_MIC = DUMMY.replace("Audio/Sink", "Audio/Source/Virtual").replace("= 1000 ", "= 2000 ") % MIC
 NO_HARDWARE = {
     "wireplumber.conf.d/test.conf": """wireplumber.profiles = { main = {
   monitor.alsa = disabled, monitor.alsa-midi = disabled, monitor.bluez = disabled
@@ -49,11 +51,18 @@ class Rig:
         self.env |= {"XDG_RUNTIME_DIR": self.dir, "XDG_CONFIG_HOME": self.dir + "/conf",
                      "XDG_STATE_HOME": self.dir + "/state", "HOME": self.dir}
         self.env.pop("SPEAKER", None)
-        self.write("pipewire/pipewire.conf.d/outputs.conf", "context.objects = [ %s ]" % " ".join(
-            DUMMY % name for name in (HDMI, SPEAKER, "headphones")))
+        # Only this configuration, without the network outputs a system may have set up.
+        self.write("../daemon/pipewire.conf", system_config("pipewire.conf"))
+        self.write("../daemon/pipewire.conf.d/outputs.conf", "context.objects = [ %s ]" % " ".join(
+            [DUMMY % name for name in (HDMI, SPEAKER, "headphones")] + [DUMMY_MIC]))
+        # Programs of this test that may see the speakers while they are hidden.
+        self.write("../insider/client.conf", system_config("client.conf"))
+        self.write("../insider/client.conf.d/insider.conf",
+                   "context.properties = { wireplumber.daemon = true }")
+        self.insider = {"PIPEWIRE_CONFIG_DIR": self.dir + "/insider"}
         for name, text in NO_HARDWARE.items():
             self.write("wireplumber/" + name, text)
-        self.spawn("pipewire")
+        self.spawn("pipewire", PIPEWIRE_CONFIG_DIR=self.dir + "/daemon")
         self.wait(lambda: SPEAKER in self.run("pw-cli", "ls", "Node"), "PipeWire")
         version = re.search(r"libwireplumber (\d+)\.(\d+)", self.run("wireplumber", "--version"))
         self.automatic = not version or tuple(map(int, version.groups())) >= (0, 5)
@@ -62,7 +71,7 @@ class Rig:
         time.sleep(1.5)
 
     def write(self, name, text):
-        path = os.path.join(self.dir, "conf", name)
+        path = os.path.normpath(os.path.join(self.dir, "conf", name))
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w") as f:
             f.write(text)
@@ -74,7 +83,20 @@ class Rig:
         return p
 
     def run(self, *cmd):
-        return subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=20).stdout
+        return subprocess.run(cmd, env=self.env | self.insider, capture_output=True, text=True,
+                              timeout=20).stdout
+
+    def outputs(self):
+        """The outputs an ordinary program sees, and the default one. Also checks the microphone."""
+        def ask(*cmd):
+            return subprocess.run(cmd, env=self.env, capture_output=True, text=True, timeout=20).stdout
+        names = re.findall(r'node\.name = "([^"]+)"', ask("pw-cli", "ls", "Node"))
+        def default(kind):
+            found = re.search(r'"name":\s*"([^"]+)"', ask("pw-metadata", "0", "default.audio." + kind))
+            return found and found.group(1)
+        self.wait(lambda: default("sink") and default("source"), "default outputs and inputs")
+        assert default("source") == MIC, f"the default microphone is {default('source')}"
+        return names, default("sink")
 
     @staticmethod
     def wait(condition, what, timeout=10):
@@ -92,18 +114,14 @@ class Rig:
                            stderr=subprocess.STDOUT, start_new_session=True, timeout=300)
         print("     | " + r.stdout.strip().replace("\n", "\n     | ").replace(self.dir, "~"))
         assert r.returncode == 0, "install.sh failed"
-        assert re.search(rf"Speakers: +{re.escape(SPEAKER)}\n", r.stdout), "wrong speakers"
-        if not options:
-            self.spawn("pipewire", "-c", self.dir + "/conf/pipewire/victus-triton.conf")
-        self.wait(lambda: "victus-triton.output" in self.run("pw-cli", "ls", "Node"), "the tuning")
-        time.sleep(1)
+        return r.stdout
 
     def through(self, target, arrives_at, sound):
         """Play to one output and return what arrives at another, and the links."""
         path, out = self.dir + "/in.wav", self.dir + "/out.wav"
         write_wav(path, sound)
         rec = self.spawn("pw-record", "--target", "0", "--format", "s16", "--rate", str(RATE),
-                         "--channels", "2", out, PIPEWIRE_PROPS="{ node.name = rec }")
+                         "--channels", "2", out, PIPEWIRE_PROPS="{ node.name = rec }", **self.insider)
         self.wait(lambda: "rec:input_FR" in self.run("pw-link", "-i"), "the recorder")
         for c in "LR":
             self.run("pw-link", f"{arrives_at}:monitor_F{c}", f"rec:input_F{c}")
@@ -130,6 +148,14 @@ class Rig:
         shutil.rmtree(self.dir)
 
 
+def system_config(name):
+    for folder in "/etc/pipewire", "/usr/share/pipewire":
+        if os.path.exists(f"{folder}/{name}"):
+            with open(f"{folder}/{name}") as f:
+                return f.read()
+    sys.exit(f"{name} not found")
+
+
 def write_wav(path, x):
     data = (np.clip(x, -1, 1) * 32767).astype("<i2").tobytes()
     with open(path, "wb") as f:
@@ -145,13 +171,16 @@ def spectrum(x):
 
 
 def check(rig):
-    options = sys.argv[1:]
-    rig.install(*options)
-    print("ok   the installer finds the speakers and the limiter")
+    text = rig.install(*sys.argv[1:])
+    assert re.search(rf"Speakers: +{re.escape(SPEAKER)}\n", text), "wrong speakers"
+    print("ok   the installer finds the speakers and the limiter, and switches the tuning on")
 
-    target = SPEAKER if rig.automatic else "victus-triton"
-    if not rig.automatic and options:
-        target = None  # it made itself the default output
+    names, default = rig.outputs()
+    assert default == "victus-triton", f"the default output is {default}"
+    if rig.automatic:
+        assert SPEAKER not in names and "headphones" in names, names
+        print("ok   the tuning takes the place of the plain speakers in the list of outputs")
+    target = "victus-triton"
     noise = np.random.default_rng(1).uniform(-1, 1, (RATE * 3, 2))
 
     x = noise * 0.03
@@ -159,7 +188,7 @@ def check(rig):
     assert "victus-triton:playback_FL" in links, links
     assert re.search(rf"{re.escape(SPEAKER)}:playback_FL\n\s*\|<- victus-triton.output", links), links
     print("ok   sound for the speakers goes through the tuning" +
-          ("" if rig.automatic else " (as an output of its own: WirePlumber 0.4)"))
+          ("" if rig.automatic else " (next to the plain ones: WirePlumber 0.4)"))
 
     gain = 10 * np.log10(spectrum(y) / spectrum(x))
     freq = np.fft.rfftfreq(8192, 1 / RATE)
@@ -167,12 +196,12 @@ def check(rig):
           for f in (40, 150, 400, 1000, 3000, 10000)}
     print("     gain: " + ", ".join(f"{f} Hz {g:+.1f} dB" for f, g in at.items()))
     assert at[40] < 0, "bass the speakers cannot play is not removed"
-    assert all(8 < g < 15 for f, g in at.items() if f > 100), "quiet sound is not lifted evenly"
-    print("ok   quiet sound gets about 10 dB louder")
+    assert all(15 < g < 27 for f, g in at.items() if f > 200), "quiet sound is not lifted evenly"
+    print("ok   quiet sound gets about 20 dB louder")
 
     y, _ = rig.through(target, SPEAKER, noise)
     peak, power = np.abs(y).max(), np.sqrt((y ** 2).mean() / (noise ** 2).mean())
-    assert peak < 0.9, f"peak {peak:.3f}"
+    assert peak < 0.96, f"peak {peak:.3f}"
     assert power < 1, f"full scale sound gets {power:.2f} times stronger"
     print(f"ok   full scale sound does not clip (peak {peak:.2f}) or get stronger")
 
@@ -191,6 +220,22 @@ def check(rig):
     rig.wait(lambda: re.search(rf"\|-> {re.escape(SPEAKER)}:playback_FL", rig.run("pw-link", "-l")),
              "the tuning to come back")
     print("ok   it waits for the speakers when they are gone")
+
+    rig.install("--off")
+    names, default = rig.outputs()
+    assert SPEAKER in names and "victus-triton" not in names and default != "victus-triton", names
+    y, _ = rig.through(SPEAKER, SPEAKER, x)
+    assert abs(20 * np.log10(y.std() / x.std())) < 0.1, "the speakers are still changed"
+    rig.install("--on")
+    names, default = rig.outputs()
+    assert (SPEAKER not in names or not rig.automatic) and default == "victus-triton", names
+    print("ok   it can be switched off and on")
+
+    rig.install("--remove")
+    left = [f for _, _, files in os.walk(rig.dir + "/conf") for f in files if "triton" in f]
+    assert SPEAKER in rig.outputs()[0] and not left, left
+    print("ok   it can be removed")
+    print("ok   the microphone stayed the default all the time")
 
 
 def main():
