@@ -15,9 +15,9 @@ curl -fsSL https://raw.githubusercontent.com/naveenchander30/victus-triton/main/
 
 | Sound | Louder than plain Linux by |
 |---|---|
-| Speech | about 12 dB |
-| Music at streaming level | about 11 dB |
-| Songs that are already loud | about 5 dB |
+| Speech | about 9 dB |
+| Music at streaming level | about 9 dB |
+| Songs that are already loud | about 3 dB |
 
 Made and measured on the **HP Victus 15-fa1066TX** (15-fa1xxx series, board 8BB1,
 Realtek ALC245). To see what you have:
@@ -87,6 +87,7 @@ Edit `~/.config/wireplumber/wireplumber.conf.d/victus-triton.conf`, then run
 | If it sounds | Change |
 |---|---|
 | too quiet | `Input gain (dB)` of `loudness` up to 10 |
+| crackling in loud scenes | `Limit (dB)` of `loudness` down to -6 |
 | squashed or tiring | `Input gain (dB)` of `loudness` down to 3 |
 | thin | the gain of `body_l` and `body_r` up to 6 |
 | sharp | the gain of `voice_l` and `voice_r` down to 0 |
@@ -139,7 +140,7 @@ apps -> volume -> remove -> shape --+-> middle louder, limit -+-> louder, limit 
 3. **Split it into three bands**, at 600 Hz and 3.5 kHz. Each has its own limiter, so a
    drum does not push the voices down.
 4. **Join them and turn that up.** A last limiter looks ahead and stops every peak at
-   -0.5 dB, so it never clips.
+   -3 dB, so it never clips and small speakers are not pushed to the edge.
 
 The volume control comes first, so a lower volume is also less squashed.
 
@@ -156,16 +157,20 @@ power.
 
 | Recording | Loudness | Strongest half second |
 |---|---|---|
-| Speech (computer voice) | +11.8 dB | -21.9 → -11.1 dB |
-| Song at streaming level (-14 LUFS) | +11.0 dB | -16.4 → -9.7 dB |
-| The same song as released (-7.7 LUFS) | +4.9 dB | -10.1 → -9.6 dB |
+| Speech (computer voice) | +9.1 dB | -21.9 → -14.7 dB |
+| Song at streaming level (-14 LUFS) | +9.2 dB | -16.4 → -12.7 dB |
+| The same song as released (-7.7 LUFS) | +3.2 dB | -10.1 → -12.5 dB |
 
-At its strongest, that is about 0.5 dB more than the loud song sends to the speakers
-without the tuning. They do work at that level more often, because everything is loud
-now. Steady tones come out with 0.2 % distortion.
+At its strongest, that is about 2 dB less than the loud song sends to the speakers
+without the tuning. They do work close to that level more often, because everything is
+loud now. Steady tones come out with 0.2 % distortion.
 
-**What is not covered:** these numbers come from the signal, not from a microphone, and
-only the first, softer version has been judged by ear so far. HP's driver watches the
+An earlier version was 2 to 3 dB louder and crackled in loud movie scenes above half
+volume. A recording of the signal had no gaps and no clipping, but its bass peaks were
+9 dB stronger than in the film itself. So the loudness went down by 2 dB, and the limits
+for bass and for the loudest moments went down further.
+
+**What is not covered:** these numbers come from the signal, not from a microphone. HP's driver watches the
 temperature of the speakers and this does not.
 
 Reports and better values are welcome. Please include your model and board number.
@@ -180,10 +185,11 @@ It is silent and leaves your setup alone: it runs `install.sh` in a private Pipe
 with dummy outputs. It checks the loudness, clipping, the list of outputs, that
 headphones and microphone stay as they are, and off, on and remove. It needs numpy.
 
-This version passes on Fedora 44, on the laptop itself, and in containers with Debian 12
-and Debian 13. The first version also passed in containers with Ubuntu 24.04, Arch Linux
-and openSUSE Tumbleweed, and those runs still have to be repeated. Installing the limiter
-with `dnf`, `xbps`, `emerge` and `eopkg` is not tested yet.
+This version passes on Fedora 44, on the laptop itself. The one before it, which differs
+only in three values, also passed in containers with Debian 12 and Debian 13. The first
+version also passed in containers with Ubuntu 24.04, Arch Linux and openSUSE Tumbleweed,
+and those runs still have to be repeated. Installing the limiter with `dnf`, `xbps`,
+`emerge` and `eopkg` is not tested yet.
 
 ## License
 
