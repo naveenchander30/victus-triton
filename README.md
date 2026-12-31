@@ -198,10 +198,9 @@ with dummy outputs. It checks the loudness and its three levels, clipping, the l
 outputs, that headphones and microphone stay as they are, and off, on and remove. It
 needs numpy.
 
-This version passes on Fedora 44, on the laptop itself. The one before it, which differs
-only in three values, also passed in containers with Debian 12 and Debian 13. The first
-version also passed in containers with Ubuntu 24.04, Arch Linux and openSUSE Tumbleweed,
-and those runs still have to be repeated. Installing the limiter with `dnf`, `xbps`,
+This version passes on Fedora 44, on the laptop itself, and in containers with Debian 12
+and Debian 13. The first version also passed in containers with Ubuntu 24.04, Arch Linux
+and openSUSE Tumbleweed, and those runs still have to be repeated. Installing the limiter with `dnf`, `xbps`,
 `emerge` and `eopkg` is not tested yet.
 
 ## License
