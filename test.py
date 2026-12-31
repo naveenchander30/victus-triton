@@ -227,6 +227,23 @@ def check(rig):
     assert power < 1, f"full scale sound gets {power:.2f} times stronger"
     print(f"ok   full scale sound does not clip (peak {peak:.2f}) or get stronger")
 
+    triton = rig.dir + "/.local/bin/triton"
+    was = np.mean(gain[(freq > 300) & (freq < 6000)])
+    for level, step, top in ("low", -2, 0.57), ("high", 2, 0.9):
+        rig.run(triton, level)
+        assert f"* {level}\n" in rig.run(triton), f"it does not say that the boost is {level}"
+        y, _ = rig.through(target, SPEAKER, x / 10)
+        now = np.mean((10 * np.log10(spectrum(y) / spectrum(x / 10)))[(freq > 300) & (freq < 6000)])
+        assert abs(now - was - step) < 0.5, f"{level} changes the sound by {now - was:.1f} dB"
+        y, _ = rig.through(target, SPEAKER, noise)
+        assert np.abs(y).max() < top, f"{level} has a peak of {np.abs(y).max():.2f}"
+        print(f"ok   the boost can be set to {level} while it runs ({now - was:+.1f} dB)")
+    assert "The boost is high" in rig.install(), "a new installation forgets the boost"
+    y, _ = rig.through(target, SPEAKER, x / 10)
+    now = np.mean((10 * np.log10(spectrum(y) / spectrum(x / 10)))[(freq > 300) & (freq < 6000)])
+    assert abs(now - was - 2) < 0.5, f"after a restart it is {now - was:.1f} dB"
+    print("ok   the boost stays after a restart and a new installation")
+
     y, _ = rig.through("headphones", "headphones", x)
     assert abs(20 * np.log10(y.std() / x.std())) < 0.1, "headphones are changed"
     print("ok   headphones are left alone")
@@ -242,7 +259,8 @@ def check(rig):
     print("ok   it can be switched off and on")
 
     rig.install("--remove")
-    left = [f for _, _, files in os.walk(rig.dir + "/conf") for f in files if "triton" in f]
+    left = [f for d in ("/conf", "/.local") for _, _, files in os.walk(rig.dir + d) for f in files
+            if "triton" in f]
     assert SPEAKER in rig.outputs()[0] and not left, left
     print("ok   it can be removed")
     print("ok   the microphone stayed the default all the time")

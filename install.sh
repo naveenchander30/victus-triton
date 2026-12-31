@@ -7,6 +7,7 @@
 #   ./install.sh --off      back to the plain speakers, keeps your settings
 #   ./install.sh --on       on again
 #   ./install.sh --remove   take everything out again
+#   triton low|medium|high  how strong the boost is, once it is installed
 #
 # Works on any distribution that uses PipeWire, for the current user. The only
 # thing that needs root is installing the limiter from your distribution, and
@@ -24,6 +25,7 @@ keeper=$config/pipewire/victus-triton.sh
 state=${XDG_STATE_HOME:-$HOME/.local/state}/wireplumber/default-nodes
 unit=$config/systemd/user/victus-triton.service
 autostart=$config/autostart/victus-triton.desktop
+switch=$HOME/.local/bin/triton
 
 say() { printf '%s\n' "$*"; }
 die() { printf '%s\n' "$@" >&2; exit 1; }
@@ -127,9 +129,39 @@ install_limiter() {
 		"Find it and run: LIMITER=<path> ./install.sh"
 }
 
+# How strong the boost is, in steps of 2 dB: the gain in front of the last limiter, and
+# its limit. The version that crackled in loud movie scenes had the gain of "high", but
+# let bass and the loudest moments through at full strength.
+level_values() {
+	case $1 in
+	low)	say 3.0 -5.0 ;;
+	medium)	say 5.0 -3.0 ;;
+	high)	say 7.0 -1.0 ;;
+	esac
+}
+
+level_in() {	# the first of these files that has one, or else the default
+	for file; do
+		[ -f "$file" ] || continue
+		for name in low medium high; do
+			# shellcheck disable=SC2046
+			set -- $(level_values $name)
+			if grep -q "\"Input gain (dB)\" = $1 \"Limit (dB)\" = $2 " "$file"; then
+				say $name
+				return
+			fi
+		done
+	done
+	say medium
+}
+
 # Values per board. Give a board its own line once someone has measured it.
 choose_values() {
-	low=150.0 body=4.0 voice=2.0 loudness=5.0
+	low=150.0 body=4.0 voice=2.0
+	level=$(level_in "$hiding" "$hiding.off" "$service")
+	# shellcheck disable=SC2046
+	set -- $(level_values "$level")
+	loudness=$1 ceiling=$2
 	flat=0.707 steep=1.0
 	# Before 1.4, PipeWire took the Q of low- and highpass filters in decibels.
 	case $(pipewire --version | awk 'END { print $NF }') in
@@ -208,10 +240,9 @@ $(side_nodes r)
 $(limiter_node low 15.0 -14.0 0.15)
 $(limiter_node mid 18.0 -4.0 0.12)
 $(limiter_node high 18.0 -8.0 0.08)
-          # All together, without ever clipping. The input gain is the loudness: 3 is
-          # gentler, 10 is about the most that still helps. The limit is for the loudest
-          # moments only. Lower it if they still crackle.
-$(limiter_node loudness $loudness -3.0 0.1)
+          # All together, without ever clipping. The command "triton" sets these two: the
+          # gain is how loud everything gets, the limit is for the loudest moments.
+$(limiter_node loudness "$loudness" "$ceiling" 0.1)
         ]
         links = [
 $(side_links l 1)
@@ -249,6 +280,63 @@ header() {
 # volume down if you hear buzzing.
 #
 EOF
+}
+
+# The command that picks how strong the boost is. It changes the tuning while it runs, so
+# the sound goes on, and the configuration, so that it stays.
+write_switch() {
+	if [ -e "$switch" ] && ! grep -q victus-triton "$switch"; then
+		say "There is another program called $switch, so the command that changes the" \
+			"boost is left out."
+		return 0
+	fi
+	mkdir -p "$(dirname "$switch")"
+	cat > "$switch" << EOF
+#!/bin/sh
+# triton: how strong victus-triton boosts the speakers. Written by its install.sh.
+set -eu
+conf="$hiding"
+[ -f "\$conf" ] || conf="$service"
+[ -f "\$conf" ] || { echo "The tuning is switched off." >&2; exit 1; }
+
+values() {	# gain and limit
+	case \$1 in
+	low)	echo $(level_values low) ;;
+	medium)	echo $(level_values medium) ;;
+	high)	echo $(level_values high) ;;
+	esac
+}
+
+setting() {	# as it is in the configuration
+	v=\$(values "\$1")
+	echo "\"Input gain (dB)\" = \${v% *} \"Limit (dB)\" = \${v#* } "
+}
+
+case \${1:-} in
+low|medium|high)
+	new=\$(mktemp)
+	sed "/name = loudness /{n;s/\"Input.*\"Release/\$(setting "\$1")\"Release/;}" "\$conf" > "\$new"
+	cat "\$new" > "\$conf"	# it may be a link, which has to stay one
+	rm "\$new"
+	id=\$(pw-cli ls Node 2> /dev/null | awk '/^[ \t]*id [0-9]+/ { id = \$2 + 0 }
+		\$1 == "node.name" && \$3 == "\"victus-triton\"" { print id }')
+	v=\$(values "\$1")
+	[ -z "\$id" ] || pw-cli set-param "\$id" Props "{ params = [
+		\"loudness:Input gain (dB)\" \${v% *} \"loudness:Limit (dB)\" \${v#* } ] }" > /dev/null 2>&1
+	echo "The boost is \$1 now." ;;
+'')
+	for level in low medium high; do
+		mark=' '
+		if grep -q "\$(setting \$level)" "\$conf"; then mark='*'; fi
+		echo "\$mark \$level"
+	done
+	echo "Change it with: triton low, triton medium or triton high" ;;
+*)
+	echo "usage: triton [low | medium | high]" >&2
+	exit 2 ;;
+esac
+EOF
+	chmod +x "$switch"
 }
 
 wait_for_speakers='        node.dont-fallback = true
@@ -513,6 +601,7 @@ main() {
 		say "It is off, and stays off after a restart."
 		[ $action = remove ] || return 0
 		rm -f "$hiding" "$hiding.off" "$hiding.old" "$service" "$service.old" "$keeper" "$unit"
+		if grep -qs victus-triton "$switch"; then rm "$switch"; fi
 		if has_systemd; then systemctl --user daemon-reload; fi
 		say "Removed. The limiter package is still installed."
 		return ;;
@@ -564,6 +653,9 @@ main() {
 		[ -z "$old_wireplumber" ] ||
 			say "The output is called \"$title\". Keep the plain speakers at full volume."
 	fi
+	write_switch
+	case :$PATH: in *:"${switch%/*}":*) command=triton ;; *) command=$switch ;; esac
+	say "The boost is $level. To change it: $command low, $command medium or $command high"
 	say "To switch it off or on, or to remove it, run this script with --off, --on or --remove."
 }
 
