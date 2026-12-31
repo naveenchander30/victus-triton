@@ -129,7 +129,7 @@ install_limiter() {
 
 # Values per board. Give a board its own line once someone has measured it.
 choose_values() {
-	low=150.0 body=4.0 voice=2.0 loudness=7.0
+	low=150.0 body=4.0 voice=2.0 loudness=5.0
 	flat=0.707 steep=1.0
 	# Before 1.4, PipeWire took the Q of low- and highpass filters in decibels.
 	case $(pipewire --version | awk 'END { print $NF }') in
@@ -203,13 +203,15 @@ filter() {
           # 600 and 3500 Hz, so that a drum does not turn the voices down.
 $(side_nodes l)
 $(side_nodes r)
-          # Each band gets louder and is held back by itself.
-$(limiter_node low 15.0 -7.0 0.15)
+          # Each band gets louder and is held back by itself. The limit of "low" is the
+          # lowest: strong bass is what makes small speakers crackle in loud scenes.
+$(limiter_node low 15.0 -14.0 0.15)
 $(limiter_node mid 18.0 -4.0 0.12)
 $(limiter_node high 18.0 -8.0 0.08)
           # All together, without ever clipping. The input gain is the loudness: 3 is
-          # gentler, 10 is about the most that still helps.
-$(limiter_node loudness $loudness -0.5 0.1)
+          # gentler, 10 is about the most that still helps. The limit is for the loudest
+          # moments only. Lower it if they still crackle.
+$(limiter_node loudness $loudness -3.0 0.1)
         ]
         links = [
 $(side_links l 1)

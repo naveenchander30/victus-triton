@@ -42,8 +42,8 @@ NO_HARDWARE = {
 
 
 # The gain for sound that is too quiet for the limiters, the same on every version.
-EXPECTED = {150: 20.6, 300: 26.8, 600: 25.2, 1000: 25.5, 2000: 26.4, 3500: 26.8, 6000: 25.6,
-            12000: 25.0}
+EXPECTED = {150: 18.6, 300: 24.8, 600: 23.2, 1000: 23.5, 2000: 24.4, 3500: 24.8, 6000: 23.6,
+            12000: 23.0}
 
 
 class Rig:
@@ -219,11 +219,11 @@ def check(rig):
     print("     gain: " + ", ".join(f"{f} Hz {g:+.1f} dB" for f, g in at.items()))
     assert all(abs(at[f] - g) < 1 for f, g in EXPECTED.items()), f"expected {EXPECTED}"
     assert np.mean(gain[(freq > 20) & (freq < 60)]) < 0, "bass the speakers cannot play is not removed"
-    print("ok   quiet sound gets about 25 dB louder, with the tone it should have")
+    print("ok   quiet sound gets about 23 dB louder, with the tone it should have")
 
     y, _ = rig.through(target, SPEAKER, noise)
     peak, power = np.abs(y).max(), np.sqrt((y ** 2).mean() / (noise ** 2).mean())
-    assert peak < 0.96, f"peak {peak:.3f}"
+    assert peak < 0.72, f"peak {peak:.3f}"
     assert power < 1, f"full scale sound gets {power:.2f} times stronger"
     print(f"ok   full scale sound does not clip (peak {peak:.2f}) or get stronger")
 
